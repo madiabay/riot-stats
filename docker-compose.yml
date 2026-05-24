@@ -3,30 +3,18 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-riot}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-riot}
-      POSTGRES_DB: ${POSTGRES_DB:-riot}
+      POSTGRES_USER: riot
+      POSTGRES_PASSWORD: riot
+      POSTGRES_DB: riot
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-riot} -d ${POSTGRES_DB:-riot}"]
+      test: ["CMD-SHELL", "pg_isready -U riot -d riot"]
       interval: 5s
       timeout: 5s
       retries: 10
     ports:
-      - "5433:5432"
-
-  migrate:
-    build: .
-    restart: "no"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    env_file:
-      - .env
-    environment:
-      POSTGRES_HOST: postgres
-    command: ["alembic", "upgrade", "head"]
+      - "5432:5432"
 
   api:
     build: .
@@ -34,20 +22,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
     env_file:
       - .env
-    environment:
-      POSTGRES_HOST: postgres
     ports:
       - "8000:8000"
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8000/healthz').status==200 else sys.exit(1)\""]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
 
 volumes:
   pgdata:
