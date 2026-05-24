@@ -5,31 +5,22 @@
 
 ## Запуск
 
-Нужен только Docker.
-
 ```bash
 cp .env.example .env
-# открой .env и впиши свой ключ с https://developer.riotgames.com
-# RIOT_API_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 
-docker compose up --build
+docker compose up -d --build
 ```
-
-Поднимется Postgres, накатятся миграции, стартанёт API на `http://localhost:8000`
-(порт можно поменять через `API_HOST_PORT` в `.env`).
 
 Swagger — `http://localhost:8000/docs`.
 
 ## Проверка
 
-Тестовый игрок: `G2 SkewMond#3327`, EUW.
-
 ```bash
 # 1) Резолв игрока. Возвращает PUUID за ~0.5 сек, а в фоне дотянет ranked и матчи.
-curl "http://localhost:8000/api/v1/players/by-riot-id?game_name=G2%20SkewMond&tag_line=3327"
+curl "http://localhost:8000/api/v1/players/by-riot-id?game_name={game_name}&tag_line={tag_line}"
 
 # Сохрани PUUID из ответа, например:
-PUUID="u2LKRquaf3uJRBq-ZbPAaC1tLg1o6qh_z74hvfw9jcxY6ybCiB3eUZhGKof3zfymYK3mWwlMc5emwg"
+PUUID="u2LKRquaf3uJRBq-test-puuid"
 
 # 2) Подожди ~10 сек пока фон догрузит, потом смотри всё остальное:
 sleep 10
@@ -77,10 +68,10 @@ app/
   repositories/   — SQLAlchemy-запросы
   models/         — ORM-модели
   riot/           — async-клиент к Riot (rate-limiter, retry, routing)
-  schemas/        — Pydantic-схемы наружу
-  core/           — logging (с редактором ключа), exceptions
+  schemas/        — Pydantic-схемы
+  core/           — logging, exceptions
   db.py, config.py, main.py
-alembic/          — миграции
+alembic/          — migrations
 ```
 
 API-хэндлеры никогда не дёргают Riot на основной запрос — все вызовы идут
@@ -150,19 +141,3 @@ Postgres, миграции через alembic. 4 таблицы:
 - `.env` под `.gitignore`.
 - Ключ редактируется в логах через `RiotKeyRedactor` → `RGAPI-***REDACTED***`.
 - SQL параметризованный.
-
-## Полезное
-
-```bash
-# заглянуть в Postgres (раскомментируй ports в docker-compose, если хочешь снаружи)
-docker compose exec postgres psql -U riot -d riot
-
-# применить новую миграцию
-docker compose run --rm migrate
-
-# логи API
-docker compose logs -f api
-
-# полный сброс с потерей данных
-docker compose down -v && docker compose up --build
-```

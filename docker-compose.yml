@@ -41,7 +41,7 @@ services:
     environment:
       POSTGRES_HOST: postgres
     ports:
-      - "${API_HOST_PORT:-8000}:8000"
+      - "8000:8000"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8000/healthz').status==200 else sys.exit(1)\""]
       interval: 15s

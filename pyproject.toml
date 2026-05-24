@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "riot-stats"
 version = "0.1.0"
-description = "Backend service that ingests Riot League of Legends match data into Postgres and exposes a read-only API."
+description = "backend service"
 authors = ["riot-stats"]
 readme = "README.md"
 packages = [{ include = "app" }]
