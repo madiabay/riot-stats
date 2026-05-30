@@ -16,14 +16,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
-async def _do_refresh(ingestion: IngestionService, puuid: str) -> None:
+async def _do_refresh(
+    ingestion: IngestionService, puuid: str, *, refresh_profile: bool = True,
+) -> None:
     """Background worker — runs the Riot calls outside the request lifecycle."""
 
     try:
-        report = await ingestion.refresh_player(puuid)
-        logger.info("admin refresh puuid=%s report=%s", puuid, report)
+        report = await ingestion.refresh_player(puuid, refresh_profile=refresh_profile)
+        logger.info("refresh puuid=%s report=%s", puuid, report)
     except Exception:
-        logger.exception("admin refresh failed puuid=%s", puuid)
+        logger.exception("refresh failed puuid=%s", puuid)
 
 
 @router.post(

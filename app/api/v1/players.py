@@ -51,9 +51,9 @@ async def find_by_riot_id(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Riot API auth error: {e}",
             ) from e
-        # Kick off the full refresh (ranked + matches) so the caller can poll
-        # /matches and /champion-stats shortly after.
-        background.add_task(_do_refresh, ingestion, puuid)
+        # Profile was just pulled fresh by resolve_and_upsert_player — only
+        # the heavy ranked + matches pull is deferred to the background.
+        background.add_task(_do_refresh, ingestion, puuid, refresh_profile=False)
         player = await get_player_by_puuid(session, puuid)
 
     if player is None:

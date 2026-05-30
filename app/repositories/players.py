@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,6 +73,17 @@ async def upsert_player(
     player = await session.get(Player, puuid)
     assert player is not None
     return player
+
+
+async def touch_refreshed_at(session: AsyncSession, puuid: str) -> None:
+    """Bump last_refreshed_at without touching profile fields."""
+
+    now = datetime.now(timezone.utc)
+    await session.execute(
+        update(Player)
+        .where(Player.puuid == puuid)
+        .values(last_refreshed_at=now, updated_at=now)
+    )
 
 
 async def replace_league_entries(

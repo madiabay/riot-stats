@@ -64,6 +64,58 @@ class IngestionService:
         self._sessions = session_factory or get_session_factory()
         self._settings = settings or get_settings()
 
+    async def _fetch_summoner_optional(
+        self, puuid: str, platform: str,
+    ) -> tuple[dict[str, Any] | None, SummonerDTO | None, datetime | None]:
+        summoner_raw: dict[str, Any] | None = None
+        try:
+            summoner_raw = await self._riot.get_summoner_by_puuid(
+                puuid, platform=platform,
+            )
+        except RiotNotFoundError:
+            logger.info("No summoner profile on %s for puuid=%s", platform, puuid)
+
+        summoner: SummonerDTO | None = (
+            SummonerDTO.model_validate(summoner_raw) if summoner_raw else None
+        )
+        revision_date = (
+            datetime.fromtimestamp(summoner.revision_date / 1000, tz=timezone.utc)
+            if summoner and summoner.revision_date
+            else None
+        )
+        return summoner_raw, summoner, revision_date
+
+    async def _upsert_player_from_account(
+        self,
+        account_raw: dict[str, Any],
+        *,
+        platform: str,
+        region: str,
+        mark_refreshed: bool = False,
+    ) -> str:
+        account = AccountDTO.model_validate(account_raw)
+        summoner_raw, summoner, revision_date = await self._fetch_summoner_optional(
+            account.puuid, platform,
+        )
+
+        async with self._sessions() as session, session.begin():
+            await player_repo.upsert_player(
+                session,
+                puuid=account.puuid,
+                game_name=account.game_name,
+                tag_line=account.tag_line,
+                platform=platform,
+                region=region,
+                profile_icon_id=summoner.profile_icon_id if summoner else None,
+                summoner_level=summoner.summoner_level if summoner else None,
+                revision_date=revision_date,
+                raw_account=account_raw,
+                raw_summoner=summoner_raw,
+                mark_refreshed=mark_refreshed,
+            )
+
+        return account.puuid
+
     # ----------------------------------------------------------- player resolve
 
     async def resolve_and_upsert_player(
@@ -85,47 +137,19 @@ class IngestionService:
                 f"No Riot account for {game_name}#{tag_line} (account region {account_region})",
             ) from e
 
-        account = AccountDTO.model_validate(account_raw)
-
-        # summoner-v4 is optional information; tolerate 404 (deleted summoner).
-        summoner_raw: dict[str, Any] | None = None
-        try:
-            summoner_raw = await self._riot.get_summoner_by_puuid(
-                account.puuid, platform=platform,
-            )
-        except RiotNotFoundError:
-            logger.info("No summoner profile on %s for puuid=%s", platform, account.puuid)
-
-        summoner: SummonerDTO | None = (
-            SummonerDTO.model_validate(summoner_raw) if summoner_raw else None
+        return await self._upsert_player_from_account(
+            account_raw, platform=platform, region=region,
         )
-        revision_date = (
-            datetime.fromtimestamp(summoner.revision_date / 1000, tz=timezone.utc)
-            if summoner and summoner.revision_date
-            else None
-        )
-
-        async with self._sessions() as session, session.begin():
-            await player_repo.upsert_player(
-                session,
-                puuid=account.puuid,
-                game_name=account.game_name,
-                tag_line=account.tag_line,
-                platform=platform,
-                region=region,
-                profile_icon_id=summoner.profile_icon_id if summoner else None,
-                summoner_level=summoner.summoner_level if summoner else None,
-                revision_date=revision_date,
-                raw_account=account_raw,
-                raw_summoner=summoner_raw,
-            )
-
-        return account.puuid
 
     # ---------------------------------------------------------------- refresh
 
-    async def refresh_player(self, puuid: str) -> dict[str, int]:
+    async def refresh_player(
+        self, puuid: str, *, refresh_profile: bool = True,
+    ) -> dict[str, int]:
         """Re-pull profile / ranked / latest matches for one player.
+
+        `refresh_profile=False` skips re-fetching account+summoner — useful
+        right after `resolve_and_upsert_player` has just pulled them fresh.
 
         Returns a small report with counters: matches_found, matches_new,
         matches_skipped (404 from Riot), ranked_entries.
@@ -140,47 +164,28 @@ class IngestionService:
 
         platform = player.platform
         region = player.region
-        account_region = platform_to_account_region(platform)
 
-        # Refresh account + summoner (Riot ID can change).
-        try:
-            account_raw = await self._riot.get_account_by_puuid(puuid, region=account_region)
-            account = AccountDTO.model_validate(account_raw)
-        except RiotNotFoundError as e:
-            raise PlayerNotFoundError(
-                f"Riot says puuid {puuid} no longer exists",
-            ) from e
+        if refresh_profile:
+            account_region = platform_to_account_region(platform)
+            try:
+                account_raw = await self._riot.get_account_by_puuid(
+                    puuid, region=account_region,
+                )
+            except RiotNotFoundError as e:
+                raise PlayerNotFoundError(
+                    f"Riot says puuid {puuid} no longer exists",
+                ) from e
 
-        summoner_raw: dict[str, Any] | None = None
-        try:
-            summoner_raw = await self._riot.get_summoner_by_puuid(puuid, platform=platform)
-        except RiotNotFoundError:
-            logger.info("Summoner gone on %s for puuid=%s", platform, puuid)
-
-        summoner: SummonerDTO | None = (
-            SummonerDTO.model_validate(summoner_raw) if summoner_raw else None
-        )
-        revision_date = (
-            datetime.fromtimestamp(summoner.revision_date / 1000, tz=timezone.utc)
-            if summoner and summoner.revision_date
-            else None
-        )
-
-        async with self._sessions() as session, session.begin():
-            await player_repo.upsert_player(
-                session,
-                puuid=puuid,
-                game_name=account.game_name,
-                tag_line=account.tag_line,
+            await self._upsert_player_from_account(
+                account_raw,
                 platform=platform,
                 region=region,
-                profile_icon_id=summoner.profile_icon_id if summoner else None,
-                summoner_level=summoner.summoner_level if summoner else None,
-                revision_date=revision_date,
-                raw_account=account_raw,
-                raw_summoner=summoner_raw,
                 mark_refreshed=True,
             )
+        else:
+            # Profile already fresh — only stamp last_refreshed_at.
+            async with self._sessions() as session, session.begin():
+                await player_repo.touch_refreshed_at(session, puuid)
 
         # Ranked.
         try:
